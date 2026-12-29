@@ -1,55 +1,57 @@
 import pickle
 
-class BPETokentizer():
+class TokenEncoder:
+    def __init__(self, state_path="./tokenizer_state.pkl"):
+        with open(state_path, "rb") as f:
+            self.tokenizer_state = pickle.load(f)
+        self.vocab = self.tokenizer_state["vocab"]
+        self.reverse_vocab = {v: k for k, v in self.vocab.items()}
 
-    def __init__(self):
-        self.vocab = {i: bytes([i]) for i in range(256)}
-        self.merges = {}
 
-    def encoder(self, text):
+    def encode_text(self, text):
         return list(text.encode('utf-8'))
 
-    def combine(self, text, iter=5):
-        tokens = self.encoder(text)
-        for _ in range(iter):
-            counts = {}
-            for pair in zip(tokens, tokens[1:]):
-                counts[pair] = counts.get(pair, 0) + 1
-            if not counts:
-                break
-            best_pair = max(counts, key=counts.get)
-            if counts[best_pair] < 2:
-                break
-            new_id = len(self.vocab)
-            self.merges[best_pair] = new_id
-            self.vocab[new_id] = (self.vocab[best_pair[0]] + self.vocab[best_pair[1]])
-            
-            i = 0
-            while i < len(tokens) - 1:
-                if tokens[i] == best_pair[0] and tokens[i + 1] == best_pair[1]:
-                    tokens[i] = new_id
-                    del tokens[i + 1]
-                i += 1
-            print(
-                f"Merge {_ + 1} | "
-                f"Pair: {best_pair} | "
-                f"Frequency: {counts[best_pair]} | "
-                f"New ID: {new_id} | "
-                f"Token: {self.vocab[new_id]} | "
-                f"Length: {len(tokens)}"
-            )
-    
+    def decode_text(self, byte_tokens):
+        return bytes(byte_tokens).decode('utf-8', errors='ignore')
+
+    def tokenize(self, byte_tokens):
+        max_len = max(map(len, self.reverse_vocab))
+        i = 0
+        while i < len(byte_tokens):
+            for length in range(max_len, 0, -1):
+
+                if i + length > len(byte_tokens):
+                    continue
+
+                chunk = bytes(byte_tokens[i:i + length])
+
+                if chunk in self.reverse_vocab:
+                    yield self.reverse_vocab[chunk]
+                    i += length
+                    break
+
+
+    def detokenize(self, token_ids):
+        byte_tokens = []
+        for token_id in token_ids:
+            if token_id in self.vocab:
+                byte_tokens.extend(self.vocab[token_id])
+            else:
+                raise ValueError(f"Token ID {token_id} not found in vocabulary.")
+        return self.decode_text(byte_tokens)
+
+
+
 
 if __name__ == "__main__":
-    tokenizer = BPETokentizer()
-    text = "Hello, world!"
-    encoded = tokenizer.encoder(text)
-    tokenizer.combine(text)
+    encoder = TokenEncoder()
+    with open("train.txt", "r", encoding="utf-8") as f:
+        text = f.read()
 
-    print("Encoded tokens:", encoded, tokenizer.merges)
+    tokenized = list(encoder.tokenize(encoder.encode_text(text)))
+    detokenized = encoder.detokenize(tokenized)
 
-    with open("tokenizer_state.pkl", "wb") as f:
-        pickle.dump({
-            "vocab": tokenizer.vocab,
-            "merges": tokenizer.merges
-        }, f)
+    print("Lossless:", text == detokenized)
+
+    compression = (1 - len(tokenized) / len(encoder.encode_text(text))) * 100
+    print(f"Compression: {compression:.2f}%")
